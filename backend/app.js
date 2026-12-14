@@ -20,6 +20,9 @@ const voiceRoutes = require('./routes/voiceRoutes');
 
 const app = express();
 
+// Trust reverse proxy headers (Render, Railway, Vercel) for rate limiting & secure cookies
+app.set('trust proxy', 1);
+
 // Security headers
 app.use(
   helmet({

@@ -379,11 +379,11 @@ function initSockets(io) {
     });
 
     socket.on('call:end', ({ targetUserId, roomId }) => {
-      if (targetUserId) {
+      if (targetUserId && targetUserId !== userId) {
         io.to(`user:${targetUserId}`).emit('call:ended', { roomId, byUserId: userId });
       }
       if (roomId) {
-        io.to(`voice:${roomId}`).emit('call:ended', { roomId, byUserId: userId });
+        socket.to(`voice:${roomId}`).emit('call:ended', { roomId, byUserId: userId });
       }
     });
 

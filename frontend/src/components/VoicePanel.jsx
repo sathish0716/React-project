@@ -62,6 +62,7 @@ export default function VoicePanel({
   const callSessionIdRef = useRef(0);
   const hasJoinedRoomRef = useRef(false);
   const isRequestingMediaRef = useRef(false);
+  const hasEndedCallRef = useRef(false);
 
   const onLeaveRef = useRef(onLeave);
   const toastRef = useRef(toast);
@@ -461,10 +462,15 @@ export default function VoicePanel({
     serverId,
   ]);
 
-  const leaveRoom = useCallback(() => {
-    cleanupAllMediaAndPeers(true);
-    if (onLeaveRef.current) onLeaveRef.current();
-  }, [cleanupAllMediaAndPeers]);
+  const leaveRoom = useCallback(
+    (isRemoteEnd = false) => {
+      if (hasEndedCallRef.current) return;
+      hasEndedCallRef.current = true;
+      cleanupAllMediaAndPeers(true);
+      if (onLeaveRef.current) onLeaveRef.current(isRemoteEnd);
+    },
+    [cleanupAllMediaAndPeers]
+  );
 
   // Keep <video> preview bound whenever camera or screen share toggles
   useEffect(() => {
@@ -481,6 +487,7 @@ export default function VoicePanel({
   // cleanup stops all tracks synchronously and handles pagehide/beforeunload.
   useEffect(() => {
     isMountedRef.current = true;
+    hasEndedCallRef.current = false;
 
     const timer = setTimeout(() => {
       if (isMountedRef.current) {
@@ -624,15 +631,15 @@ export default function VoicePanel({
     };
 
     const onCallRejected = ({ roomId: rid, reason }) => {
-      if (rid !== roomId) return;
+      if (rid !== roomId || hasEndedCallRef.current) return;
       toastRef.current?.info(reason || 'Call declined');
-      leaveRoom();
+      leaveRoom(true);
     };
 
-    const onCallEnded = ({ roomId: rid }) => {
-      if (rid !== roomId) return;
+    const onCallEnded = ({ roomId: rid, byUserId }) => {
+      if (rid !== roomId || hasEndedCallRef.current || byUserId === user?._id) return;
       toastRef.current?.info('Call ended');
-      leaveRoom();
+      leaveRoom(true);
     };
 
     socket.on('voice:participants', onParticipants);
