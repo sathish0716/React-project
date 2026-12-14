@@ -1,4 +1,4 @@
-const { verifyToken } = require('../middleware/auth');
+const { verifyToken, parseCookies, SESSION_COOKIE_NAME } = require('../middleware/auth');
 const { connectDB } = require('../config/db');
 const User = require('../models/User');
 const Server = require('../models/Server');
@@ -64,9 +64,11 @@ function initSockets(io) {
   io.use(async (socket, next) => {
     try {
       await connectDB();
+      const cookies = parseCookies(socket.handshake.headers.cookie);
       const rawToken =
         socket.handshake.auth?.token ||
-        (socket.handshake.headers.authorization || '').replace(/^Bearer\s+/i, '');
+        (socket.handshake.headers.authorization || '').replace(/^Bearer\s+/i, '') ||
+        cookies[SESSION_COOKIE_NAME];
       if (!rawToken) return next(new Error('Authentication required'));
 
       const decoded = verifyToken(rawToken);
@@ -285,13 +287,14 @@ function initSockets(io) {
     );
 
     // WebRTC SDP & ICE Signaling
-    socket.on('webrtc:offer', ({ roomId, targetUserId, offer }) => {
+    socket.on('webrtc:offer', ({ roomId, targetUserId, offer, iceRestart = false }) => {
       if (!targetUserId || !offer) return;
       io.to(`user:${targetUserId}`).emit('webrtc:offer', {
         roomId,
         fromUserId: userId,
         fromUser: socket.user.toPublicProfile(),
         offer,
+        iceRestart: Boolean(iceRestart),
       });
     });
 
@@ -310,6 +313,14 @@ function initSockets(io) {
         roomId,
         fromUserId: userId,
         candidate,
+      });
+    });
+
+    socket.on('webrtc:ice_restart_request', ({ roomId, targetUserId }) => {
+      if (!targetUserId || !roomId) return;
+      io.to(`user:${targetUserId}`).emit('webrtc:ice_restart_request', {
+        roomId,
+        fromUserId: userId,
       });
     });
 

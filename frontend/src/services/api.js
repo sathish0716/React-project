@@ -20,8 +20,17 @@ api.interceptors.response.use(
   (error) => {
     if (error.response?.status === 401) {
       const url = error.config?.url || '';
-      if (!url.includes('/auth/login') && !url.includes('/auth/register')) {
+      const isAuthSubmission =
+        url.includes('/auth/login') ||
+        url.includes('/auth/register') ||
+        url.includes('/auth/forgot-password') ||
+        url.includes('/auth/reset-password') ||
+        url.includes('/auth/change-password');
+
+      if (!isAuthSubmission) {
         localStorage.removeItem('connectx_token');
+        localStorage.removeItem('connectx_user');
+        window.dispatchEvent(new CustomEvent('connectx:unauthorized'));
       }
     }
     return Promise.reject(error);

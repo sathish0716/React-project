@@ -3,6 +3,8 @@ const User = require('../models/User');
 const AppError = require('../utils/AppError');
 const { asyncHandler } = require('./errorHandler');
 
+const SESSION_COOKIE_NAME = 'connectx_session';
+
 function getJwtSecret() {
   return process.env.JWT_SECRET || 'connectx_dev_secret_change_in_production';
 }
@@ -17,12 +19,57 @@ function verifyToken(token) {
   return jwt.verify(token, getJwtSecret());
 }
 
-const protect = asyncHandler(async (req, res, next) => {
-  let token = null;
+function parseCookies(cookieHeader = '') {
+  const cookies = {};
+  if (!cookieHeader || typeof cookieHeader !== 'string') return cookies;
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    if (key) {
+      try {
+        cookies[key] = decodeURIComponent(val);
+      } catch {
+        cookies[key] = val;
+      }
+    }
+  }
+  return cookies;
+}
+
+function extractToken(req) {
   const authHeader = req.headers.authorization;
   if (authHeader && authHeader.startsWith('Bearer ')) {
-    token = authHeader.slice(7).trim();
+    return authHeader.slice(7).trim();
   }
+  const cookies = parseCookies(req.headers.cookie);
+  return cookies[SESSION_COOKIE_NAME] || null;
+}
+
+function setAuthCookie(res, token) {
+  const isProd = process.env.NODE_ENV === 'production';
+  res.cookie(SESSION_COOKIE_NAME, token, {
+    httpOnly: true,
+    secure: isProd,
+    sameSite: 'lax',
+    maxAge: 7 * 24 * 60 * 60 * 1000,
+    path: '/',
+  });
+}
+
+function clearAuthCookie(res) {
+  const isProd = process.env.NODE_ENV === 'production';
+  res.clearCookie(SESSION_COOKIE_NAME, {
+    httpOnly: true,
+    secure: isProd,
+    sameSite: 'lax',
+    path: '/',
+  });
+}
+
+const protect = asyncHandler(async (req, res, next) => {
+  const token = extractToken(req);
 
   if (!token) {
     throw new AppError('Authentication required. Please log in.', 401);
@@ -38,4 +85,14 @@ const protect = asyncHandler(async (req, res, next) => {
   next();
 });
 
-module.exports = { protect, signToken, verifyToken, getJwtSecret };
+module.exports = {
+  protect,
+  signToken,
+  verifyToken,
+  getJwtSecret,
+  parseCookies,
+  extractToken,
+  setAuthCookie,
+  clearAuthCookie,
+  SESSION_COOKIE_NAME,
+};

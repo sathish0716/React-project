@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useServerData } from '../hooks/useServerData';
 import { getSocket } from '../sockets/socket';
@@ -58,6 +59,13 @@ export default function VideoCallPage() {
   const callType = searchParams.get('type') || 'video';
   const peerId = searchParams.get('peer') || '';
   const convId = searchParams.get('conv') || '';
+
+  useEffect(() => {
+    if (isChannelVideo || !roomId) return undefined;
+    return () => {
+      getSocket()?.emit('call:end', { targetUserId: peerId, roomId });
+    };
+  }, [isChannelVideo, peerId, roomId]);
 
   return (
     <AppLayout>

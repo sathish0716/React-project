@@ -2,11 +2,40 @@ import { createContext, useCallback, useContext, useEffect, useState } from 'rea
 import api from '../services/api';
 import { connectSocket, disconnectSocket } from '../sockets/socket';
 
+const TOKEN_KEY = 'connectx_token';
+const USER_KEY = 'connectx_user';
+
 const AuthContext = createContext(null);
 
+function readStoredUser() {
+  try {
+    const raw = localStorage.getItem(USER_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    localStorage.removeItem(USER_KEY);
+    return null;
+  }
+}
+
+function sanitizeStoredUser(userObj) {
+  if (!userObj || typeof userObj !== 'object') return null;
+  const {
+    password: _p,
+    passwordResetToken: _prt,
+    emailVerificationToken: _evt,
+    ...safeUser
+  } = userObj;
+  return safeUser;
+}
+
 export function AuthProvider({ children }) {
-  const [user, setUser] = useState(null);
-  const [token, setToken] = useState(() => localStorage.getItem('connectx_token'));
+  const [token, setToken] = useState(() => localStorage.getItem(TOKEN_KEY));
+  const [user, setUser] = useState(() => {
+    const storedToken = localStorage.getItem(TOKEN_KEY);
+    return storedToken ? readStoredUser() : null;
+  });
   const [loading, setLoading] = useState(true);
 
   const applyAppearance = useCallback((u) => {
@@ -18,51 +47,119 @@ export function AuthProvider({ children }) {
     document.documentElement.setAttribute('data-cx-compact', String(Boolean(prefs.compactMode)));
   }, []);
 
+  const persistSession = useCallback(
+    (nextToken, nextUser) => {
+      const safeUser = sanitizeStoredUser(nextUser);
+      if (nextToken) {
+        localStorage.setItem(TOKEN_KEY, nextToken);
+        setToken(nextToken);
+      }
+      if (safeUser) {
+        localStorage.setItem(USER_KEY, JSON.stringify(safeUser));
+        setUser(safeUser);
+        applyAppearance(safeUser);
+      }
+      if (nextToken) {
+        connectSocket(nextToken);
+      }
+    },
+    [applyAppearance]
+  );
+
+  const clearSession = useCallback(() => {
+    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(USER_KEY);
+    setToken(null);
+    setUser(null);
+    disconnectSocket();
+  }, []);
+
   const refreshUser = useCallback(async () => {
-    const storedToken = localStorage.getItem('connectx_token');
-    if (!storedToken) {
-      setUser(null);
-      setLoading(false);
-      return null;
+    const storedToken = localStorage.getItem(TOKEN_KEY);
+    const cachedUser = readStoredUser();
+
+    if (cachedUser && storedToken) {
+      applyAppearance(cachedUser);
     }
+
     try {
       const { data } = await api.get('/auth/me');
-      setUser(data.user);
-      applyAppearance(data.user);
+      const safeUser = sanitizeStoredUser(data.user);
+      const effectiveToken = storedToken || 'cookie_session';
+      localStorage.setItem(USER_KEY, JSON.stringify(safeUser));
+      if (storedToken) {
+        localStorage.setItem(TOKEN_KEY, storedToken);
+      }
+      setToken(effectiveToken);
+      connectSocket(storedToken || undefined);
+      setUser(safeUser);
+      applyAppearance(safeUser);
+      return safeUser;
+    } catch (err) {
+      const status = err.response?.status;
+      if (status === 401 || !storedToken || !cachedUser) {
+        clearSession();
+        return null;
+      }
+      // Keep cached session on transient network/5xx error so users aren't logged out unnecessarily
       connectSocket(storedToken);
-      return data.user;
-    } catch {
-      localStorage.removeItem('connectx_token');
-      setToken(null);
-      setUser(null);
-      disconnectSocket();
-      return null;
+      setToken(storedToken);
+      setUser(cachedUser);
+      return cachedUser;
     } finally {
       setLoading(false);
     }
-  }, [applyAppearance]);
+  }, [applyAppearance, clearSession]);
 
   useEffect(() => {
     refreshUser();
   }, [refreshUser]);
 
+  // Synchronize auth state across open browser tabs & handle 401 expiry
+  useEffect(() => {
+    const onStorageChange = (e) => {
+      if (e.key === TOKEN_KEY || e.key === USER_KEY) {
+        const nextToken = localStorage.getItem(TOKEN_KEY);
+        const nextUser = readStoredUser();
+        if (!nextToken) {
+          setToken(null);
+          setUser(null);
+          disconnectSocket();
+        } else {
+          setToken(nextToken);
+          if (nextUser) {
+            setUser(nextUser);
+            applyAppearance(nextUser);
+          } else {
+            refreshUser();
+          }
+          connectSocket(nextToken);
+        }
+      }
+    };
+
+    const onUnauthorized = () => {
+      clearSession();
+      setLoading(false);
+    };
+
+    window.addEventListener('storage', onStorageChange);
+    window.addEventListener('connectx:unauthorized', onUnauthorized);
+    return () => {
+      window.removeEventListener('storage', onStorageChange);
+      window.removeEventListener('connectx:unauthorized', onUnauthorized);
+    };
+  }, [applyAppearance, clearSession, refreshUser]);
+
   const login = async (emailOrUsername, password) => {
     const { data } = await api.post('/auth/login', { emailOrUsername, password });
-    localStorage.setItem('connectx_token', data.token);
-    setToken(data.token);
-    setUser(data.user);
-    applyAppearance(data.user);
-    connectSocket(data.token);
+    persistSession(data.token, data.user);
     return data;
   };
 
   const register = async (payload) => {
     const { data } = await api.post('/auth/register', payload);
-    localStorage.setItem('connectx_token', data.token);
-    setToken(data.token);
-    setUser(data.user);
-    applyAppearance(data.user);
-    connectSocket(data.token);
+    persistSession(data.token, data.user);
     return data;
   };
 
@@ -72,15 +169,16 @@ export function AuthProvider({ children }) {
     } catch {
       // Ignore network errors on logout
     }
-    localStorage.removeItem('connectx_token');
-    setToken(null);
-    setUser(null);
-    disconnectSocket();
+    clearSession();
   };
 
   const updateUserLocal = (updatedUser) => {
-    setUser(updatedUser);
-    applyAppearance(updatedUser);
+    const safeUser = sanitizeStoredUser(updatedUser);
+    if (safeUser) {
+      localStorage.setItem(USER_KEY, JSON.stringify(safeUser));
+    }
+    setUser(safeUser);
+    applyAppearance(safeUser);
   };
 
   return (

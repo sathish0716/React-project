@@ -137,25 +137,28 @@ npm test
 
 ---
 
-## Configuring a TURN Server for Reliable WebRTC Calls
+## Configuring a Coturn TURN Server for Cross-Network WebRTC Calls
 
-STUN works for direct peer-to-peer connections on standard networks, while a **TURN relay server** ensures audio/video calls succeed behind symmetric NATs or strict corporate firewalls.
+STUN discovers public IP/port mappings on cone NATs, while a **TURN relay server** is required for reliable audio/video across **mobile data (carrier-grade NAT), symmetric NATs, and strict corporate firewalls**.
 
-1. **Self-hosted `coturn` (Ubuntu/Debian):**
+1. **Deploy `coturn` on a Public VPS (Ubuntu/Debian):**
    ```bash
-   sudo apt install coturn
-   # Configure /etc/turnserver.conf with listening-port=3478, realm=turn.yourdomain.com,
-   # lt-cred-mech, and user=connectx:strongpassword
+   sudo apt update && sudo apt install -y coturn
+   # Copy turn/turnserver.conf.example to /etc/turnserver.conf and fill in your VPS IP, domain, TLS certs, and static-auth-secret
+   sudo systemctl enable --now coturn
    ```
-2. **Managed TURN providers:** Metered Open Relay, Twilio Network Traversal, or Cloudflare Calls.
-3. Add credentials to `backend/.env`:
+2. **Open Required Firewall Ports on the VPS:**
+   - `3478/udp` and `3478/tcp` (STUN / TURN over UDP & TCP)
+   - `5349/tcp` (TURNS over TLS)
+   - `49152–65535/udp` (TURN media relay range)
+3. **Configure Temporary HMAC-SHA1 TURN Credentials in `backend/.env`:**
    ```env
-   STUN_URLS=stun:stun.l.google.com:19302
-   TURN_URL=turn:turn.yourdomain.com:3478
-   TURN_USERNAME=connectx
-   TURN_CREDENTIAL=your_turn_password
+   STUN_URLS=stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302
+   TURN_URLS=turn:turn.yourdomain.com:3478?transport=udp,turn:turn.yourdomain.com:3478?transport=tcp,turns:turn.yourdomain.com:5349?transport=tcp
+   TURN_SECRET=same_secret_as_coturn_static_auth_secret
+   TURN_TTL_SECONDS=3600
    ```
-   The frontend automatically loads these ICE servers from `GET /api/voice/ice-servers` before creating `RTCPeerConnection` instances.
+   The backend generates short-lived HMAC-SHA1 TURN credentials per authenticated user on `GET /api/voice/ice-servers`, keeping permanent secrets off the frontend. If no TURN server is configured, `/api/voice/ice-servers` reports `turnConfigured: false` and displays a warning in the room UI.
 
 ---
 

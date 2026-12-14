@@ -26,6 +26,10 @@ app.use(
     crossOriginResourcePolicy: { policy: 'cross-origin' },
   })
 );
+app.use((req, res, next) => {
+  res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), display-capture=(self)');
+  next();
+});
 
 // CORS
 const allowedOrigins = (process.env.CLIENT_URL || 'http://localhost:5173')

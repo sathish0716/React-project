@@ -62,12 +62,6 @@ export default function LandingPage() {
       </nav>
 
       <header className="container py-5 text-center my-auto">
-        <div
-          className="d-inline-block px-3 py-1 rounded-pill mb-3 small fw-semibold"
-          style={{ background: 'rgba(99, 102, 241, 0.16)', color: '#a5b4fc' }}
-        >
-          Real-Time Communication Platform
-        </div>
         <h1 className="display-4 fw-extrabold mb-3 mx-auto" style={{ maxWidth: 760 }}>
           Where Communities, Teams &amp; Friends{' '}
           <span
@@ -107,7 +101,7 @@ export default function LandingPage() {
       </header>
 
       <footer className="container py-4 text-center text-secondary small border-top" style={{ borderColor: 'var(--cx-border)' }}>
-        ConnectX • Built with React, Node.js, Socket.IO, MongoDB &amp; WebRTC
+        © {new Date().getFullYear()} ConnectX
       </footer>
     </div>
   );

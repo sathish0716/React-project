@@ -1,6 +1,7 @@
 import { io } from 'socket.io-client';
 
 let socket = null;
+let onlineListenerAttached = false;
 
 export function connectSocket(token) {
   if (socket && socket.connected) {
@@ -13,12 +14,23 @@ export function connectSocket(token) {
   const socketUrl = import.meta.env.VITE_SOCKET_URL || window.location.origin;
 
   socket = io(socketUrl, {
-    auth: { token },
+    auth: token ? { token } : undefined,
+    withCredentials: true,
     transports: import.meta.env.PROD ? ['websocket'] : ['websocket', 'polling'],
     reconnection: true,
-    reconnectionAttempts: 10,
+    reconnectionAttempts: Infinity,
     reconnectionDelay: 1000,
+    reconnectionDelayMax: 10000,
   });
+
+  if (!onlineListenerAttached && typeof window !== 'undefined') {
+    onlineListenerAttached = true;
+    window.addEventListener('online', () => {
+      if (socket && !socket.connected) {
+        socket.connect();
+      }
+    });
+  }
 
   return socket;
 }

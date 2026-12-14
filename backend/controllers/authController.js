@@ -2,7 +2,7 @@ const crypto = require('crypto');
 const User = require('../models/User');
 const AppError = require('../utils/AppError');
 const { asyncHandler } = require('../middleware/errorHandler');
-const { signToken } = require('../middleware/auth');
+const { signToken, setAuthCookie, clearAuthCookie } = require('../middleware/auth');
 const { sendMail, isSmtpConfigured } = require('../config/mailer');
 const { sanitizeText } = require('../utils/sanitize');
 
@@ -85,6 +85,7 @@ const register = asyncHandler(async (req, res) => {
 
   const rawVerificationToken = await issueVerificationEmail(user);
   const token = signToken(user._id);
+  setAuthCookie(res, token);
 
   res.status(201).json({
     success: true,
@@ -118,6 +119,7 @@ const login = asyncHandler(async (req, res) => {
   await user.save({ validateBeforeSave: false });
 
   const token = signToken(user._id);
+  setAuthCookie(res, token);
 
   res.json({
     success: true,
@@ -130,6 +132,7 @@ const logout = asyncHandler(async (req, res) => {
   req.user.status = 'offline';
   req.user.lastSeen = new Date();
   await req.user.save({ validateBeforeSave: false });
+  clearAuthCookie(res);
 
   res.json({
     success: true,
@@ -249,6 +252,7 @@ const resetPassword = asyncHandler(async (req, res) => {
   await user.save();
 
   const authToken = signToken(user._id);
+  setAuthCookie(res, authToken);
 
   res.json({
     success: true,

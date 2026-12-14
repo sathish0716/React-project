@@ -89,6 +89,23 @@ describe('ConnectX Full Backend & Socket.IO Integration Suite', () => {
       password: 'Password123!',
     });
     assert.equal(loginBob.status, 200);
+    const setCookieHeader = loginBob.headers['set-cookie']?.[0] || '';
+    assert.ok(setCookieHeader.includes('connectx_session='));
+    assert.ok(setCookieHeader.includes('HttpOnly'));
+    assert.ok(setCookieHeader.includes('SameSite=Lax'));
+
+    // Validate session using HttpOnly cookie alone
+    const cookieMe = await request(app)
+      .get('/api/auth/me')
+      .set('Cookie', setCookieHeader.split(';')[0]);
+    assert.equal(cookieMe.status, 200);
+    assert.equal(cookieMe.body.user.username, 'bob_dev');
+
+    // Invalid/expired token returns 401
+    const invalidMe = await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', 'Bearer invalid.jwt.token');
+    assert.equal(invalidMe.status, 401);
 
     const forgotRes = await request(app)
       .post('/api/auth/forgot-password')
@@ -277,6 +294,28 @@ describe('ConnectX Full Backend & Socket.IO Integration Suite', () => {
       });
       const joinedEvent = await voiceJoinPromise;
       assert.equal(joinedEvent.participant.user._id, bobId);
+
+      // WebRTC signaling relay check: offer -> answer -> ICE candidate -> ice_restart_request
+      const offerReceived = new Promise((resolve) => aliceSocket.once('webrtc:offer', resolve));
+      bobSocket.emit('webrtc:offer', {
+        roomId: `channel-${textChannelId}`,
+        targetUserId: aliceId,
+        offer: { type: 'offer', sdp: 'v=0' },
+        iceRestart: true,
+      });
+      const relayedOffer = await offerReceived;
+      assert.equal(relayedOffer.fromUserId, bobId);
+      assert.equal(relayedOffer.iceRestart, true);
+
+      const restartReqReceived = new Promise((resolve) =>
+        bobSocket.once('webrtc:ice_restart_request', resolve)
+      );
+      aliceSocket.emit('webrtc:ice_restart_request', {
+        roomId: `channel-${textChannelId}`,
+        targetUserId: bobId,
+      });
+      const relayedRestart = await restartReqReceived;
+      assert.equal(relayedRestart.fromUserId, aliceId);
     } finally {
       aliceSocket.disconnect();
       bobSocket.disconnect();
@@ -333,5 +372,33 @@ describe('ConnectX Full Backend & Socket.IO Integration Suite', () => {
       .set('Authorization', `Bearer ${aliceToken}`);
     assert.equal(iceRes.status, 200);
     assert.ok(iceRes.body.iceServers.length >= 1);
+    assert.equal(iceRes.body.turnConfigured, false);
+    assert.ok(iceRes.body.warning);
+
+    // Ephemeral HMAC-SHA1 TURN credential generation check
+    const prevTurnUrls = process.env.TURN_URLS;
+    const prevTurnSecret = process.env.TURN_SECRET;
+    process.env.TURN_URLS =
+      'turn:turn.example.com:3478?transport=udp,turn:turn.example.com:3478?transport=tcp,turns:turn.example.com:5349?transport=tcp';
+    process.env.TURN_SECRET = 'test_coturn_hmac_secret';
+
+    try {
+      const turnIceRes = await request(app)
+        .get('/api/voice/ice-servers')
+        .set('Authorization', `Bearer ${aliceToken}`);
+      assert.equal(turnIceRes.status, 200);
+      assert.equal(turnIceRes.body.turnConfigured, true);
+      assert.equal(turnIceRes.body.turnMode, 'ephemeral_hmac');
+      const turnEntry = turnIceRes.body.iceServers.find((s) => Array.isArray(s.urls));
+      assert.ok(turnEntry);
+      assert.equal(turnEntry.urls.length, 3);
+      assert.ok(turnEntry.username.endsWith(`:${aliceId}`));
+      assert.ok(turnEntry.credential);
+    } finally {
+      if (prevTurnUrls === undefined) delete process.env.TURN_URLS;
+      else process.env.TURN_URLS = prevTurnUrls;
+      if (prevTurnSecret === undefined) delete process.env.TURN_SECRET;
+      else process.env.TURN_SECRET = prevTurnSecret;
+    }
   });
 });
